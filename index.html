@@ -324,6 +324,8 @@
   .modal{
     background:var(--paper);
     width:100%; max-width:420px;
+    max-height:calc(100vh - 40px);
+    overflow-y:auto;
     border-radius:10px;
     padding:24px 24px 20px;
     box-shadow:0 10px 0 var(--shadow);
@@ -358,11 +360,21 @@
     flex-direction:column;
     gap:5px;
   }
+  .current-file.pending{
+    background:#EAF3E7;
+    color:#3C6B34;
+  }
   .current-file-row{
     display:flex;
     align-items:center;
     justify-content:space-between;
     gap:8px;
+  }
+  .current-file-row span{
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    min-width:0;
   }
   .current-file .remove-file-btn{
     background:none; border:none; color:var(--red);
@@ -566,8 +578,9 @@
         <div class="field-error">주소 또는 파일 중 하나는 있어야 해요.</div>
       </div>
       <div class="field" id="fileField">
-        <label for="fileInput">수업 파일 첨부 <span class="opt-note">(PPT, PDF 등, 여러 개 선택 가능)</span></label>
+        <label for="fileInput">수업 파일 첨부 <span class="opt-note">(PPT, PDF 등 · 여러 번 나눠서 추가해도 모두 올라가요)</span></label>
         <input type="file" id="fileInput" accept=".ppt,.pptx,.pdf,.doc,.docx,.hwp,.hwpx,.key,.zip,.json" multiple>
+        <div class="current-file pending" id="pendingFileInfo" style="display:none;"></div>
         <div class="current-file" id="currentFileInfo" style="display:none;"></div>
       </div>
       <div class="modal-actions">
@@ -747,7 +760,6 @@ function setSyncStatus(state, detail){
 
 async function loadActivities(){
   setSyncStatus("checking");
-  const timeout = new Promise((resolve) => resolve({ ok:false, value:null, error:"응답 시간 초과 (4초)" }));
   const res = await Promise.race([
     storageGet(STORAGE_KEY),
     new Promise(resolve => setTimeout(() => resolve({ ok:false, value:null, error:"응답 시간 초과 (4초)" }), 4000))
@@ -933,6 +945,58 @@ document.querySelectorAll(".grade-opt").forEach(opt => {
   });
 });
 
+// ── 새로 올릴 파일 목록 ──
+// 브라우저의 파일 선택 칸은 다시 고르면 이전 선택을 지워버리기 때문에,
+// 고른 파일을 이 배열에 차곡차곡 모아 두었다가 저장할 때 한꺼번에 올림
+let pendingFiles = [];
+
+function fileKey(f){
+  return f.name + "|" + f.size + "|" + f.lastModified;
+}
+
+function renderPendingFiles(){
+  const box = document.getElementById("pendingFileInfo");
+  box.innerHTML = "";
+  if(!pendingFiles.length){
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "flex";
+  pendingFiles.forEach((f, i) => {
+    const row = document.createElement("div");
+    row.className = "current-file-row";
+    const label = document.createElement("span");
+    label.textContent = "추가 예정: " + f.name;
+    label.title = f.name;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "remove-file-btn";
+    btn.textContent = "빼기";
+    btn.addEventListener("click", () => {
+      pendingFiles.splice(i, 1);
+      renderPendingFiles();
+    });
+    row.appendChild(label);
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+
+document.getElementById("fileInput").addEventListener("change", (e) => {
+  const picked = Array.from(e.target.files || []);
+  const existingKeys = new Set(pendingFiles.map(fileKey));
+  picked.forEach(f => {
+    const k = fileKey(f);
+    if(!existingKeys.has(k)){
+      pendingFiles.push(f);
+      existingKeys.add(k);
+    }
+  });
+  // 선택 칸을 비워서 같은 파일을 다시 고르거나 다른 파일을 더 고를 수 있게 함
+  e.target.value = "";
+  renderPendingFiles();
+});
+
 function renderCurrentFileInfo(item){
   const box = document.getElementById("currentFileInfo");
   const files = item ? getItemFiles(item) : [];
@@ -947,11 +1011,19 @@ function renderCurrentFileInfo(item){
     const removing = removedFileUrls.has(f.url);
     const row = document.createElement("div");
     row.className = "current-file-row";
-    row.innerHTML = `<span>${removing ? "삭제 예정: " : "현재 첨부: "}${escapeAttr(f.name || "파일")}</span><button type="button" class="remove-file-btn">${removing ? "취소" : "삭제"}</button>`;
-    row.querySelector(".remove-file-btn").addEventListener("click", () => {
+    const label = document.createElement("span");
+    label.textContent = (removing ? "삭제 예정: " : "현재 첨부: ") + (f.name || "파일");
+    label.title = f.name || "";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "remove-file-btn";
+    btn.textContent = removing ? "취소" : "삭제";
+    btn.addEventListener("click", () => {
       if(removing){ removedFileUrls.delete(f.url); } else { removedFileUrls.add(f.url); }
       renderCurrentFileInfo(item);
     });
+    row.appendChild(label);
+    row.appendChild(btn);
     box.appendChild(row);
   });
 }
@@ -965,6 +1037,8 @@ function openModal(item){
   document.getElementById("descEnInput").value = item ? (item.descEn || "") : "";
   document.getElementById("urlInput").value = item ? (item.url || "") : "";
   document.getElementById("fileInput").value = "";
+  pendingFiles = [];
+  renderPendingFiles();
   removedFileUrls = new Set();
   renderCurrentFileInfo(item);
   ["unitField","titleField","urlField"].forEach(id => document.getElementById(id).classList.remove("has-error"));
@@ -980,6 +1054,8 @@ function openModal(item){
 function closeModal(){
   overlay.style.display = "none";
   form.reset();
+  pendingFiles = [];
+  renderPendingFiles();
   removedFileUrls = new Set();
   document.getElementById("currentFileInfo").style.display = "none";
   ["unitField","titleField","urlField"].forEach(id => document.getElementById(id).classList.remove("has-error"));
@@ -1054,8 +1130,7 @@ function handleSave(){
   const descEn = document.getElementById("descEnInput").value.trim();
   const urlRaw = document.getElementById("urlInput").value.trim();
   const url = urlRaw ? normalizeUrl(urlRaw) : "";
-  const fileEl = document.getElementById("fileInput");
-  const chosenFiles = fileEl.files ? Array.from(fileEl.files) : [];
+  const chosenFiles = pendingFiles.slice();
   const keptExistingFiles = existing ? getItemFiles(existing).filter(f => !removedFileUrls.has(f.url)) : [];
   const hasLink = !!(url || chosenFiles.length || keptExistingFiles.length);
 
@@ -1100,18 +1175,26 @@ function handleSave(){
 
   if(chosenFiles.length){
     showToast(chosenFiles.length > 1 ? "파일 " + chosenFiles.length + "개 업로드 중..." : "파일 업로드 중...");
-    Promise.all(chosenFiles.map(f => uploadFile(f, grade))).then(results => {
+    // 하나가 실패해도 나머지는 올라가도록 allSettled 사용
+    Promise.allSettled(chosenFiles.map(f => uploadFile(f, grade))).then(settled => {
+      const results = settled.filter(s => s.status === "fulfilled").map(s => s.value);
+      const failed = settled
+        .map((s, i) => ({ s, name: chosenFiles[i].name }))
+        .filter(x => x.s.status === "rejected");
       const idx2 = activities.findIndex(a => a.id === newId);
-      if(idx2 > -1){
+      if(idx2 > -1 && results.length){
         activities[idx2].files = [...(activities[idx2].files || []), ...results];
         render();
       }
-      return saveActivities();
-    }).then(saveRes => {
+      return saveActivities().then(saveRes => ({ saveRes, results, failed }));
+    }).then(({ saveRes, results, failed }) => {
       if(saveRes && !saveRes.persisted){
         showToast("자동 저장 실패: " + saveRes.error);
+      } else if(failed.length){
+        const reason = failed[0].s.reason;
+        showToast(results.length + "개 업로드 완료, " + failed.length + "개 실패 (" + failed.map(x => x.name).join(", ") + ") — " + (reason && reason.message ? reason.message : reason));
       } else {
-        showToast("파일 업로드 완료");
+        showToast(results.length > 1 ? "파일 " + results.length + "개 업로드 완료" : "파일 업로드 완료");
       }
     }).catch(err => {
       showToast("파일 업로드 실패: " + (err && err.message ? err.message : err));
