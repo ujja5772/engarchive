@@ -392,6 +392,26 @@
     color:var(--ink);
   }
   .field select{ cursor:pointer; }
+  .url-row{ display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  .url-row input{ flex:1; min-width:0; }
+  .url-remove-btn{
+    background:none; border:none; color:var(--red);
+    font-size:11.5px; cursor:pointer; font-weight:600;
+    text-decoration:underline; flex-shrink:0;
+  }
+  .add-url-btn{
+    background:none;
+    border:1.3px dashed var(--paper-line);
+    border-radius:6px;
+    width:100%;
+    padding:7px 0;
+    font-family:'Noto Sans KR', sans-serif;
+    font-size:12.5px;
+    font-weight:600;
+    color:var(--ink-soft);
+    cursor:pointer;
+  }
+  .add-url-btn:hover{ background:#F1ECDA; }
   .translate-btn{
     display:block;
     width:100%;
@@ -573,8 +593,9 @@
         <textarea id="descEnInput" placeholder="자동 번역 버튼을 누르면 채워져요"></textarea>
       </div>
       <div class="field" id="urlField">
-        <label for="urlInput">웹페이지 주소(URL) <span class="opt-note">(선택)</span></label>
-        <input type="text" id="urlInput" placeholder="예: sites.google.com/... 또는 https://...">
+        <label>웹페이지 주소(URL) <span class="opt-note">(선택 · 여러 개 추가 가능)</span></label>
+        <div id="urlList"></div>
+        <button type="button" class="add-url-btn" id="addUrlBtn">+ 주소 추가</button>
         <div class="field-error">주소 또는 파일 중 하나는 있어야 해요.</div>
       </div>
       <div class="field" id="fileField">
@@ -848,8 +869,9 @@ function render(){
         card.className = "card";
         card.setAttribute("data-grade", currentGrade);
         const fileList = getItemFiles(item);
+        const urlList = getItemUrls(item);
         const linksHtml = [
-          item.url ? `<a class="open-link" href="${escapeAttr(item.url)}" target="_blank" rel="noopener noreferrer">열기<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 9L9 3M9 3H4M9 3V8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : "",
+          ...urlList.map((u, i) => `<a class="open-link" href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">열기${urlList.length > 1 ? (i+1) : ""}<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 9L9 3M9 3H4M9 3V8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`),
           ...fileList.map((f, i) => `<a class="file-link" href="${escapeAttr(f.url)}" target="_blank" rel="noopener noreferrer" title="${escapeAttr(f.name || '')}">파일${fileList.length > 1 ? (i+1) : ""}<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 1.5H7L10 4.5V10.5H2V1.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M7 1.5V4.5H10" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></a>`)
         ].join("");
 
@@ -911,6 +933,14 @@ function getItemFiles(item){
   return [];
 }
 
+// 새 형식(item.urls 배열)과 예전 형식(item.url 단일값)을 모두 지원
+function getItemUrls(item){
+  if(Array.isArray(item.urls) && item.urls.length){
+    return item.urls;
+  }
+  return item.url ? [item.url] : [];
+}
+
 let toastTimer = null;
 function showToast(msg){
   const t = document.getElementById("toast");
@@ -943,6 +973,57 @@ document.querySelectorAll(".grade-opt").forEach(opt => {
     document.querySelectorAll(".grade-opt").forEach(o => o.classList.toggle("selected", o === opt));
     populateUnitOptions(selectedGrade);
   });
+});
+
+// ── 웹주소 입력 칸 (여러 개) ──
+function addUrlRow(value){
+  const list = document.getElementById("urlList");
+  const row = document.createElement("div");
+  row.className = "url-row";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "url-input";
+  input.placeholder = "예: sites.google.com/... 또는 https://...";
+  input.value = value || "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "url-remove-btn";
+  btn.textContent = "빼기";
+  btn.addEventListener("click", () => {
+    row.remove();
+    if(!list.children.length) addUrlRow("");
+    updateUrlRemoveBtns();
+  });
+  row.appendChild(input);
+  row.appendChild(btn);
+  list.appendChild(row);
+  updateUrlRemoveBtns();
+  return input;
+}
+
+// 칸이 하나뿐이면 '빼기' 버튼 숨김
+function updateUrlRemoveBtns(){
+  const rows = document.querySelectorAll("#urlList .url-row");
+  rows.forEach(r => {
+    r.querySelector(".url-remove-btn").style.display = rows.length > 1 ? "" : "none";
+  });
+}
+
+function setUrlRows(urls){
+  document.getElementById("urlList").innerHTML = "";
+  const list = urls && urls.length ? urls : [""];
+  list.forEach(u => addUrlRow(u));
+}
+
+function getUrlInputs(){
+  return Array.from(document.querySelectorAll("#urlList .url-input"))
+    .map(el => el.value.trim())
+    .filter(Boolean)
+    .map(normalizeUrl);
+}
+
+document.getElementById("addUrlBtn").addEventListener("click", () => {
+  addUrlRow("").focus();
 });
 
 // ── 새로 올릴 파일 목록 ──
@@ -992,7 +1073,7 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
       existingKeys.add(k);
     }
   });
-  // 선택 칸을 비워서 같은 파일을 다시 고르거나 다른 파일을 더 고를 수 있게 함
+  // 선택 칸을 비워서 다른 파일을 더 고를 수 있게 함
   e.target.value = "";
   renderPendingFiles();
 });
@@ -1018,12 +1099,12 @@ function renderCurrentFileInfo(item){
     btn.type = "button";
     btn.className = "remove-file-btn";
     btn.textContent = removing ? "취소" : "삭제";
+    row.appendChild(label);
+    row.appendChild(btn);
     btn.addEventListener("click", () => {
       if(removing){ removedFileUrls.delete(f.url); } else { removedFileUrls.add(f.url); }
       renderCurrentFileInfo(item);
     });
-    row.appendChild(label);
-    row.appendChild(btn);
     box.appendChild(row);
   });
 }
@@ -1035,7 +1116,7 @@ function openModal(item){
   document.getElementById("descInput").value = item ? (item.desc || "") : "";
   document.getElementById("titleEnInput").value = item ? (item.titleEn || "") : "";
   document.getElementById("descEnInput").value = item ? (item.descEn || "") : "";
-  document.getElementById("urlInput").value = item ? (item.url || "") : "";
+  setUrlRows(item ? getItemUrls(item) : []);
   document.getElementById("fileInput").value = "";
   pendingFiles = [];
   renderPendingFiles();
@@ -1128,11 +1209,11 @@ function handleSave(){
   const desc = document.getElementById("descInput").value.trim();
   const titleEn = document.getElementById("titleEnInput").value.trim();
   const descEn = document.getElementById("descEnInput").value.trim();
-  const urlRaw = document.getElementById("urlInput").value.trim();
-  const url = urlRaw ? normalizeUrl(urlRaw) : "";
+  const urls = getUrlInputs();
+  const url = urls[0] || "";
   const chosenFiles = pendingFiles.slice();
   const keptExistingFiles = existing ? getItemFiles(existing).filter(f => !removedFileUrls.has(f.url)) : [];
-  const hasLink = !!(url || chosenFiles.length || keptExistingFiles.length);
+  const hasLink = !!(urls.length || chosenFiles.length || keptExistingFiles.length);
 
   document.getElementById("unitField").classList.toggle("has-error", !unit);
   document.getElementById("titleField").classList.toggle("has-error", !title);
@@ -1145,14 +1226,15 @@ function handleSave(){
     if(!hasLink) missing.push("주소 또는 파일");
     modalErr.textContent = missing.join(", ") + " 항목을 확인해 주세요.";
     modalErr.style.display = "block";
-    const firstBad = !unit ? "unitSelect" : (!title ? "titleInput" : "urlInput");
-    document.getElementById(firstBad).focus();
+    const firstBad = !unit ? "unitSelect" : (!title ? "titleInput" : null);
+    if(firstBad){ document.getElementById(firstBad).focus(); }
+    else { const u = document.querySelector("#urlList .url-input"); if(u) u.focus(); }
     return;
   }
 
   const newId = id || makeId();
   const baseData = {
-    id: newId, grade, unit, skill, title, desc, titleEn, descEn, url,
+    id: newId, grade, unit, skill, title, desc, titleEn, descEn, url, urls,
     files: keptExistingFiles,
     fileUrl: "", fileName: ""
   };
